@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import {
   AppSettings,
+  DEFAULT_MODEL,
   LANGUAGES,
   LanguageItem,
   languageName
@@ -15,10 +16,13 @@ import { Log } from '../util/Logger';
 struct SettingsPage {
   @State private apiKey: string = '';
   @State private apiBase: string = 'https://generativelanguage.googleapis.com';
+  @State private model: string = DEFAULT_MODEL;
   @State private targetLanguage: string = 'zh';
   @State private audioSource: string = 'mic';
   @State private playbackEnabled: boolean = false;
   @State private playbackVolume: number = 0.8;
+  @State private echoTargetLanguage: boolean = false;
+  @State private systemPrompt: string = '';
   @State private showOriginal: boolean = true;
   @State private captionFontSize: number = 25;
   @State private pipBgOpacity: number = 75;
@@ -36,15 +40,18 @@ struct SettingsPage {
       const settings: AppSettings = await SettingsStore.load(context);
       this.apiKey = settings.apiKey;
       this.apiBase = settings.apiBase;
+      this.model = settings.model;
       this.targetLanguage = settings.targetLanguage;
       this.audioSource = settings.audioSource;
       this.playbackEnabled = settings.playbackEnabled;
       this.playbackVolume = settings.playbackVolume;
+      this.echoTargetLanguage = settings.echoTargetLanguage;
+      this.systemPrompt = settings.systemPrompt;
       this.showOriginal = settings.showOriginal;
       this.captionFontSize = settings.captionFontSize;
       this.pipBgOpacity = settings.pipBgOpacity;
       this.subtitleLineCount = settings.subtitleLineCount;
-      Log.info(`SettingsPage loaded: apiBase=${this.apiBase}, targetLang=${this.targetLanguage}, hasApiKey=${this.apiKey.length > 0}`);
+      Log.info(`SettingsPage loaded: apiBase=${this.apiBase}, model=${this.model}, targetLang=${this.targetLanguage}, playback=${this.playbackEnabled}, hasApiKey=${this.apiKey.length > 0}`);
     } catch (error) {
       Log.error(`SettingsPage load failed: ${JSON.stringify(error)}`);
       this.saveStatus = `读取设置失败：${JSON.stringify(error)}`;
@@ -61,16 +68,19 @@ struct SettingsPage {
       const settings: AppSettings = new AppSettings();
       settings.apiKey = this.apiKey;
       settings.apiBase = this.apiBase;
+      settings.model = this.model;
       settings.targetLanguage = this.targetLanguage;
       settings.audioSource = this.audioSource;
       settings.playbackEnabled = this.playbackEnabled;
       settings.playbackVolume = this.playbackVolume;
+      settings.echoTargetLanguage = this.echoTargetLanguage;
+      settings.systemPrompt = this.systemPrompt;
       settings.showOriginal = this.showOriginal;
       settings.captionFontSize = this.captionFontSize;
       settings.pipBgOpacity = this.pipBgOpacity;
       settings.subtitleLineCount = this.subtitleLineCount;
 
-      Log.info(`Saving settings: apiBase=${settings.apiBase}, targetLang=${settings.targetLanguage}, source=${settings.audioSource}`);
+      Log.info(`Saving settings: apiBase=${settings.apiBase}, model=${settings.model}, targetLang=${settings.targetLanguage}, source=${settings.audioSource}, playback=${settings.playbackEnabled}`);
       const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
       await SettingsStore.save(context, settings);
       PiPManager.getInstance().updateSettings(settings);
@@ -178,6 +188,20 @@ struct SettingsPage {
 
       Divider().color('#ECE9F1')
 
+      this.FieldLabel('Gemini 模型', '默认 models/gemini-4-live-translate')
+      TextInput({ text: this.model, placeholder: DEFAULT_MODEL })
+        .type(InputType.Normal)
+        .height(50)
+        .fontSize(14)
+        .backgroundColor('#F4F2F8')
+        .borderRadius(14)
+        .padding({ left: 14, right: 14 })
+        .onChange((value: string) => {
+          this.model = value;
+        })
+
+      Divider().color('#ECE9F1')
+
       this.FieldLabel('目标语言', 'Gemini 会自动识别输入语言')
       Select(this.languageOptions())
         .selected(this.languageIndex())
@@ -195,6 +219,19 @@ struct SettingsPage {
             this.targetLanguage = item.code;
           }
           console.info(`Selected language: ${value}`);
+        })
+
+      Divider().color('#ECE9F1')
+
+      this.FieldLabel('系统提示词（可选）', 'Gemini 4 Live Translate 支持自定义术语、专有名词和翻译风格')
+      TextArea({ text: this.systemPrompt, placeholder: '例如：保留专有名词不翻译，使用自然口语风格' })
+        .height(96)
+        .fontSize(14)
+        .backgroundColor('#F4F2F8')
+        .borderRadius(14)
+        .padding(12)
+        .onChange((value: string) => {
+          this.systemPrompt = value;
         })
     }
     .alignItems(HorizontalAlign.Start)
@@ -252,7 +289,7 @@ struct SettingsPage {
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor('#3D3947')
-          Text('实时播放 Gemini 返回的 24 kHz 语音')
+          Text('关闭时仅显示文字字幕；开启后实时播报 24 kHz 译音，也可在首页随时开关')
             .fontSize(11)
             .fontColor('#9994A2')
             .margin({ top: 3 })
@@ -295,6 +332,29 @@ struct SettingsPage {
         }
         .width('100%')
       }
+
+      Divider().color('#ECE9F1')
+
+      Row() {
+        Column() {
+          Text('同语种原声复述（高级）')
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#3D3947')
+          Text('输入语音已是目标语言时是否重复输出，通常保持关闭')
+            .fontSize(11)
+            .fontColor('#9994A2')
+            .margin({ top: 3 })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+        Toggle({ type: ToggleType.Switch, isOn: this.echoTargetLanguage })
+          .selectedColor('#725FF0')
+          .onChange((isOn: boolean) => {
+            this.echoTargetLanguage = isOn;
+          })
+      }
+      .width('100%')
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')

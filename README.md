@@ -4,19 +4,19 @@
 
 ## 已实现功能
 
-- Gemini 3.5 Live Translate 实时语音翻译。
+- Gemini 4 Live Translate（`models/gemini-4-live-translate`）实时语音翻译，支持配置模型与系统提示词。
 - 16 种常用目标语言，自动识别输入语言。
 - 麦克风采集：16 kHz、单声道、PCM16，每 100 ms 发送一次。
 - 系统内录：使用 ArkTS `AudioCapturer` 的播放内录能力（`SOURCE_TYPE_PLAYBACK_CAPTURE`），采集 `MEDIA` 并排除本应用声音，直接以 16 kHz、单声道、PCM16 采集。
 - 原文与译文实时字幕，支持长按复制、清空和字号调节。
 - 桌面歌词：通过 AVSession 桌面歌词组件在其他应用上方显示译文（需要系统支持该组件，HarmonyOS 6.1.0 / API 23+）。
-- 可选播放 24 kHz PCM16 译文语音，并支持音量调节和打断清空。
-- API Key、API Base URL、音源、目标语言和显示设置持久化。
-- Gemini 会话续接：收到 GoAway 后使用 sessionResumption 句柄自动重连。
+- 可选播放 24 kHz PCM16 译文语音：首页与设置页均提供开关，翻译运行中可随时热切换（无需重连），关闭时不解码音频数据并支持音量调节和打断清空。
+- API Key、API Base URL、模型、系统提示词、音源、目标语言和显示设置持久化。
+- Gemini 会话续接与长连接自愈：支持上下文滑动窗口压缩（突破 15 分钟限制）、9 分钟句间停顿平滑换线、`goAway` 提前续接、续接句柄失效自动降级重连、10 秒静默假死看门狗及重连期间音频缓存补发。
 - 翻译期间申请长时任务（音频录制 / 播放），切到后台后继续翻译；Ability 销毁时停止采集、网络会话和音频播放。
 - 已配置 API Key 时，启动应用会自动开始翻译并尝试打开桌面歌词。
 
-桌面端的悬浮 HUD、鼠标拖动/缩放和托盘菜单不适合手机，已改成顶部状态区、正文字幕卡和底部大尺寸操作按钮。当前 Gemini Live Translation 模型只支持音频翻译，不支持工具或系统指令，因此桌面版的“System prompt”没有出现在手机端。
+桌面端的悬浮 HUD、鼠标拖动/缩放和托盘菜单不适合手机，已改成顶部状态区、正文字幕卡和底部大尺寸操作按钮。旧版本仅支持音频翻译而不支持系统指令；升级至 Gemini 4 Live Translate 后，可在设置页配置“系统提示词（可选）”来指定专业术语与翻译风格。
 
 ## 环境要求
 
@@ -76,7 +76,7 @@ wss://generativelanguage.googleapis.com/ws/
 google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=...
 ```
 
-会话模型为 `models/gemini-3.5-live-translate-preview`。输入是 16 kHz、单声道、16-bit little-endian PCM；输出是 24 kHz、单声道、16-bit little-endian PCM。
+会话模型默认为 `models/gemini-4-live-translate`（可在设置页修改）。输入是 16 kHz、单声道、16-bit little-endian PCM；输出是 24 kHz、单声道、16-bit little-endian PCM。
 
 ## 发布前安全建议
 

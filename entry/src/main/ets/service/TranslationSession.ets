@@ -160,7 +160,11 @@ export class TranslationSession {
   private cleaningUp: boolean = false;
   private cleanupTask: Promise<void> | undefined = undefined;
   private playbackEnabled: boolean = false;
+  private playbackVolume: number = 0.8;
+  private playbackQueue: Promise<void> = Promise.resolve();
   private taskContext: common.UIAbilityContext | undefined = undefined;
+  private backgroundTaskStarted: boolean = false;
+  private appliedBackgroundModes: string = '';
   private operationId: number = 0;
   private readonly inputBuffer: TranscriptBuffer = new TranscriptBuffer(800, 400);
   private readonly outputBuffer: TranscriptBuffer = new TranscriptBuffer(1000, 500);
@@ -219,7 +223,7 @@ export class TranslationSession {
       return;
     }
     settings.normalize();
-    Log.info(`Starting TranslationSession: source=${settings.audioSource}, targetLang=${settings.targetLanguage}, apiBase=${settings.apiBase}, playback=${settings.playbackEnabled}`);
+    Log.info(`Starting TranslationSession: source=${settings.audioSource}, targetLang=${settings.targetLanguage}, model=${settings.model}, apiBase=${settings.apiBase}, playback=${settings.playbackEnabled}`);
 
     if (settings.apiKey.length === 0) {
       this.setError('请先在设置中填写 Gemini API Key');
@@ -228,6 +232,9 @@ export class TranslationSession {
 
     const currentOperation: number = ++this.operationId;
     this.starting = true;
+    this.playbackEnabled = settings.playbackEnabled;
+    this.playbackVolume = settings.playbackVolume;
+    this.client.setAudioOutputEnabled(this.playbackEnabled);
     this.state = SessionState.STARTING;
     this.status = settings.audioSource === 'system' ? '准备系统内录…' : '请求麦克风权限…';
     this.publishState();
@@ -269,10 +276,11 @@ export class TranslationSession {
         return;
       }
 
-      this.playbackEnabled = settings.playbackEnabled;
+      this.starting = false;
+      this.running = true;
+
       if (this.playbackEnabled) {
-        Log.info(`Starting audio player (volume: ${settings.playbackVolume})...`);
-        await this.player.start(settings.playbackVolume);
+        await this.enqueuePlaybackSync();
         if (currentOperation !== this.operationId) {
           Log.warn('Session operation changed during player start, cleaning up...');
           await this.cleanup();
@@ -280,8 +288,6 @@ export class TranslationSession {
         }
       }
 
-      this.starting = false;
-      this.running = true;
       this.state = SessionState.LIVE;
       this.status = settings.audioSource === 'system' ? '正在翻译系统声音' : '正在聆听并翻译';
       this.publishState();
@@ -339,6 +345,54 @@ export class TranslationSession {
     return this.running || this.starting || this.cleaningUp || this.cleanupTask !== undefined;
   }
 
+  async setPlaybackEnabled(enabled: boolean, volume?: number): Promise<void> {
+    this.playbackEnabled = enabled;
+    if (volume !== undefined) {
+      this.playbackVolume = volume;
+    }
+    this.client.setAudioOutputEnabled(enabled);
+
+    if (!this.running) {
+      return;
+    }
+
+    return this.enqueuePlaybackSync();
+  }
+
+  private enqueuePlaybackSync(): Promise<void> {
+    const task: Promise<void> = this.playbackQueue.then(async (): Promise<void> => {
+      if (this.running && this.playbackEnabled) {
+        try {
+          Log.info(`Starting audio player (volume: ${this.playbackVolume})...`);
+          await this.player.start(this.playbackVolume);
+        } catch (error) {
+          this.playbackEnabled = false;
+          this.client.setAudioOutputEnabled(false);
+          try {
+            await this.player.stop();
+          } catch (stopErr) {
+            Log.warn(`Rollback player stop failed: ${JSON.stringify(stopErr)}`);
+          }
+          this.syncBackgroundTaskModes();
+          if (error instanceof Error) {
+            throw error;
+          }
+          throw new Error(JSON.stringify(error));
+        }
+
+        if (!this.running || !this.playbackEnabled) {
+          await this.player.stop();
+        }
+        this.syncBackgroundTaskModes();
+      } else {
+        await this.player.stop();
+        this.syncBackgroundTaskModes();
+      }
+    });
+    this.playbackQueue = task.catch((): void => {});
+    return task;
+  }
+
   private cleanup(): Promise<void> {
     if (this.cleanupTask !== undefined) {
       return this.cleanupTask;
@@ -363,6 +417,7 @@ export class TranslationSession {
         }
       }
       try {
+        await this.playbackQueue;
         await this.player.stop();
       } catch (error) {
         console.warn(`Stopping audio playback failed: ${JSON.stringify(error)}`);
@@ -389,14 +444,19 @@ export class TranslationSession {
     });
   }
 
+  private currentBackgroundModes(): Array<string> {
+    return this.playbackEnabled
+      ? ['audioRecording', 'audioPlayback']
+      : ['audioRecording'];
+  }
+
   private startBackgroundTask(context: common.UIAbilityContext): void {
     if (this.taskContext !== undefined) {
       return;
     }
     this.taskContext = context;
-    const mode: backgroundTaskManager.BackgroundMode = this.playbackEnabled
-      ? backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK
-      : backgroundTaskManager.BackgroundMode.AUDIO_RECORDING;
+    this.backgroundTaskStarted = false;
+    this.appliedBackgroundModes = '';
     const wantAgentInfo: wantAgent.WantAgentInfo = {
       wants: [
         {
@@ -408,18 +468,54 @@ export class TranslationSession {
       requestCode: 0,
       wantAgentFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
     };
-    wantAgent.getWantAgent(wantAgentInfo).then((agent: WantAgent): Promise<void> => {
-      return backgroundTaskManager.startBackgroundRunning(context, mode, agent);
-    }).then((): void => {
-      Log.info(`Continuous task started (mode=${mode})`);
+    wantAgent.getWantAgent(wantAgentInfo).then((agent: WantAgent): void => {
+      if (this.taskContext !== context) {
+        return;
+      }
+      const bgModes: Array<string> = this.currentBackgroundModes();
+      const modesKey: string = bgModes.join(',');
+      backgroundTaskManager.startBackgroundRunning(context, bgModes, agent).then((): void => {
+        if (this.taskContext !== context) {
+          return;
+        }
+        this.backgroundTaskStarted = true;
+        this.appliedBackgroundModes = modesKey;
+        Log.info(`Continuous task started (modes=${modesKey})`);
+        this.syncBackgroundTaskModes();
+      }).catch((error: Object): void => {
+        Log.warn(`startBackgroundRunning failed: ${JSON.stringify(error)}`);
+      });
     }).catch((error: Object): void => {
-      Log.warn(`startBackgroundRunning failed: ${JSON.stringify(error)}`);
+      Log.warn(`getWantAgent failed: ${JSON.stringify(error)}`);
+    });
+  }
+
+  private syncBackgroundTaskModes(): void {
+    const context: common.UIAbilityContext | undefined = this.taskContext;
+    if (context === undefined || !this.backgroundTaskStarted) {
+      return;
+    }
+    const bgModes: Array<string> = this.currentBackgroundModes();
+    const modesKey: string = bgModes.join(',');
+    if (modesKey === this.appliedBackgroundModes) {
+      return;
+    }
+    this.appliedBackgroundModes = modesKey;
+    backgroundTaskManager.updateBackgroundRunning(context, bgModes).then((): void => {
+      Log.info(`Continuous task updated (modes=${modesKey})`);
+    }).catch((error: Object): void => {
+      if (this.appliedBackgroundModes === modesKey) {
+        this.appliedBackgroundModes = '';
+      }
+      Log.warn(`updateBackgroundRunning failed: ${JSON.stringify(error)}`);
     });
   }
 
   private stopBackgroundTask(): void {
     const context: common.UIAbilityContext | undefined = this.taskContext;
     this.taskContext = undefined;
+    this.backgroundTaskStarted = false;
+    this.appliedBackgroundModes = '';
     if (context === undefined) {
       return;
     }

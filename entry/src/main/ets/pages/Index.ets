@@ -19,6 +19,7 @@ struct Index {
   @State private lyricsActive: boolean = false;
   @State private targetLanguage: string = 'zh';
   @State private audioSource: string = 'system';
+  @State private playbackEnabled: boolean = false;
   @State private showOriginal: boolean = true;
   @State private captionFontSize: number = 25;
   @State private errorText: string = '';
@@ -134,6 +135,7 @@ struct Index {
       this.settings = await SettingsStore.load(context);
       this.targetLanguage = this.settings.targetLanguage;
       this.audioSource = this.settings.audioSource;
+      this.playbackEnabled = this.settings.playbackEnabled;
       this.showOriginal = this.settings.showOriginal;
       this.captionFontSize = this.settings.captionFontSize;
       this.settingsLoaded = true;
@@ -299,12 +301,69 @@ struct Index {
       .margin({ top: 14 })
       .backgroundColor('#F0EEF7')
       .borderRadius(15)
+
+      Divider()
+        .color('#ECE9F1')
+        .margin({ top: 14, bottom: 12 })
+
+      Row() {
+        Column() {
+          Text('译文语音')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#3D3947')
+          Text(this.playbackEnabled ? '已开启 · 实时播报译音' : '已关闭 · 仅显示文字字幕')
+            .fontSize(11)
+            .fontColor('#8A8597')
+            .margin({ top: 2 })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        Toggle({ type: ToggleType.Switch, isOn: this.playbackEnabled })
+          .selectedColor('#725FF0')
+          .enabled(this.settingsLoaded)
+          .onChange((isOn: boolean) => {
+            this.togglePlayback(isOn);
+          })
+      }
+      .width('100%')
     }
     .width('100%')
     .padding(16)
     .backgroundColor('#FFFFFF')
     .borderRadius(22)
     .shadow({ radius: 22, color: '#160C1533', offsetY: 7 })
+  }
+
+  private async togglePlayback(isOn: boolean): Promise<void> {
+    if (this.playbackEnabled === isOn) {
+      return;
+    }
+    this.errorText = '';
+    this.playbackEnabled = isOn;
+    this.settings.playbackEnabled = isOn;
+    DesktopLyricsManager.getInstance().updateSettings(this.settings);
+    const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    try {
+      await SettingsStore.save(context, this.settings);
+    } catch (error) {
+      this.errorText = `保存语音开关失败：${JSON.stringify(error)}`;
+    }
+    try {
+      await this.session.setPlaybackEnabled(isOn, this.settings.playbackVolume);
+    } catch (error) {
+      const msg: string = error instanceof Error ? error.message : JSON.stringify(error);
+      this.playbackEnabled = false;
+      this.settings.playbackEnabled = false;
+      DesktopLyricsManager.getInstance().updateSettings(this.settings);
+      try {
+        await SettingsStore.save(context, this.settings);
+      } catch (saveErr) {
+        Log.warn(`Rollback save playback failed: ${JSON.stringify(saveErr)}`);
+      }
+      this.errorText = `启动译文语音失败：${msg}`;
+    }
   }
 
   private async selectAudioSource(source: string): Promise<void> {

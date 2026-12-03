@@ -1,3 +1,5 @@
+export const DEFAULT_MODEL: string = 'models/gemini-4-live-translate';
+
 export class LanguageItem {
   code: string;
   name: string;
@@ -39,10 +41,13 @@ export function languageName(code: string): string {
 export class AppSettings {
   apiKey: string = '';
   apiBase: string = 'https://generativelanguage.googleapis.com';
+  model: string = DEFAULT_MODEL;
   targetLanguage: string = 'zh';
   audioSource: string = 'system';
   playbackEnabled: boolean = false;
   playbackVolume: number = 0.8;
+  echoTargetLanguage: boolean = false;
+  systemPrompt: string = '';
   showOriginal: boolean = true;
   captionFontSize: number = 25;
   pipBgOpacity: number = 75;
@@ -54,6 +59,13 @@ export class AppSettings {
     if (this.apiBase.length === 0) {
       this.apiBase = 'https://generativelanguage.googleapis.com';
     }
+    this.model = this.model.trim();
+    if (this.model.length === 0) {
+      this.model = DEFAULT_MODEL;
+    } else if (!this.model.startsWith('models/')) {
+      this.model = `models/${this.model}`;
+    }
+    this.systemPrompt = this.systemPrompt.trim();
     this.playbackVolume = Math.max(0, Math.min(1, this.playbackVolume));
     this.captionFontSize = Math.max(10, Math.min(36, Math.round(this.captionFontSize)));
     this.pipBgOpacity = Math.max(0, Math.min(100, Math.round(this.pipBgOpacity)));
